@@ -27,11 +27,11 @@
         <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
         <PackageReference Include="Clipper2" Version="2.0.0" />
         <PackageReference Include="OsmSharp" Version="6.2.0" />
-        <PackageReference Include="Soenneker.Python.Util" Version="11.0.522" />
+        <PackageReference Include="Soenneker.Python.Util" Version="11.0.523" />
         <PackageReference Include="Soenneker.Git.Util" Version="11.0.3926" />
-        <PackageReference Include="Soenneker.GitHub.Repositories.Releases" Version="11.0.1177" />
+        <PackageReference Include="Soenneker.GitHub.Repositories.Releases" Version="11.0.1179" />
         <PackageReference Include="Soenneker.Extensions.LoggerConfiguration" Version="11.0.1478" />
-        <PackageReference Include="Soenneker.Utils.Dotnet.NuGet" Version="11.0.2190" />
+        <PackageReference Include="Soenneker.Utils.Dotnet.NuGet" Version="11.0.2191" />
         <PackageReference Include="Soenneker.Utils.Environment" Version="11.0.807" />
 </ItemGroup>
 </Project>
