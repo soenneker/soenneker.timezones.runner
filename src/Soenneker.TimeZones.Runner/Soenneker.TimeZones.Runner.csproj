@@ -29,9 +29,9 @@
         <PackageReference Include="OsmSharp" Version="6.2.0" />
         <PackageReference Include="Soenneker.Python.Util" Version="11.0.562" />
         <PackageReference Include="Soenneker.Git.Util" Version="11.0.3975" />
-        <PackageReference Include="Soenneker.GitHub.Repositories.Releases" Version="11.0.1226" />
-        <PackageReference Include="Soenneker.Extensions.LoggerConfiguration" Version="11.0.1505" />
+        <PackageReference Include="Soenneker.GitHub.Repositories.Releases" Version="11.0.1227" />
+        <PackageReference Include="Soenneker.Extensions.LoggerConfiguration" Version="11.0.1506" />
         <PackageReference Include="Soenneker.Utils.Dotnet.NuGet" Version="11.0.2215" />
-        <PackageReference Include="Soenneker.Utils.Environment" Version="11.0.825" />
+        <PackageReference Include="Soenneker.Utils.Environment" Version="11.0.826" />
 </ItemGroup>
 </Project>
