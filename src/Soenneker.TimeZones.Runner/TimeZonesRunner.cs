@@ -395,7 +395,7 @@ public sealed class TimeZonesRunner
             if (multiPolygon.Count == 0)
                 continue;
 
-            List<IReadOnlyList<Coordinate>> rings = multiPolygon.SelectMany(static x => x).Cast<IReadOnlyList<Coordinate>>().ToList();
+            IEnumerable<IReadOnlyList<Coordinate>> rings = multiPolygon.SelectMany(static x => x);
             features.Add(new TimeZoneFeature(tzid, multiPolygon, BoundingBox.FromRings(rings)));
         }
 
