@@ -32,6 +32,6 @@
         <PackageReference Include="Soenneker.GitHub.Repositories.Releases" Version="11.0.1248" />
         <PackageReference Include="Soenneker.Extensions.LoggerConfiguration" Version="11.0.1516" />
         <PackageReference Include="Soenneker.Utils.Dotnet.NuGet" Version="11.0.2229" />
-        <PackageReference Include="Soenneker.Utils.Environment" Version="11.0.833" />
+        <PackageReference Include="Soenneker.Utils.Environment" Version="11.0.834" />
 </ItemGroup>
 </Project>
