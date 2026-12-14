@@ -1,13 +1,6 @@
 namespace Soenneker.TimeZones.Runner.Geometry;
 
 /// <summary>
-/// Represents the ring stitch result record.
-/// </summary>
-/// <param name="Rings">The rings.</param>
-/// <param name="IncompleteChainsDropped">The incomplete chains dropped.</param>
-public sealed record RingStitchResult(List<long[]> Rings, int IncompleteChainsDropped);
-
-/// <summary>
 /// Represents the ring stitcher.
 /// </summary>
 public static class RingStitcher
@@ -20,29 +13,49 @@ public static class RingStitcher
     /// <returns>The resulting ring Stitch Result.</returns>
     public static RingStitchResult Stitch(IEnumerable<long[]> wayNodeIds, int minRingPoints)
     {
-        var ways = new List<long[]>();
-        var endpoints = new Dictionary<long, Queue<int>>();
+        var ways = new List<long[]>(wayNodeIds.TryGetNonEnumeratedCount(out int count) ? count : 0);
         foreach (long[] nodes in wayNodeIds)
         {
-            if (nodes.Length < 2) continue;
-            int index = ways.Count;
-            ways.Add((long[])nodes.Clone());
-            IndexEndpoint(nodes[0], index);
+            if (nodes.Length >= 2)
+                ways.Add((long[])nodes.Clone());
+        }
+
+        return StitchSnapshot(ways, minRingPoints);
+    }
+
+    internal static RingStitchResult StitchSnapshot(List<long[]> ways, int minRingPoints)
+    {
+        if (ways.Count == 0)
+            return new RingStitchResult([], 0);
+
+        // Link the two endpoints of each way into per-node chains in input order.
+        var endpoints = new Dictionary<long, int>(ways.Count);
+        var links = new (int First, int Last)[ways.Count];
+        for (int i = ways.Count - 1; i >= 0; i--)
+        {
+            long[] nodes = ways[i];
+            links[i].First = endpoints.GetValueOrDefault(nodes[0], int.MaxValue);
+            endpoints[nodes[0]] = i;
             if (nodes[^1] != nodes[0])
-                IndexEndpoint(nodes[^1], index);
+            {
+                links[i].Last = endpoints.GetValueOrDefault(nodes[^1], int.MaxValue);
+                endpoints[nodes[^1]] = i;
+            }
         }
 
         var consumed = new bool[ways.Count];
         var rings = new List<long[]>();
-        var segments = new LinkedList<(long[] Nodes, bool Reversed)>();
+        var left = new List<(long[] Nodes, bool Reversed)>();
+        var right = new List<(long[] Nodes, bool Reversed)>();
         int dropped = 0;
         for (int seed = 0; seed < ways.Count; seed++)
         {
             if (consumed[seed]) continue;
             consumed[seed] = true;
             long[] initial = ways[seed];
-            segments.Clear();
-            segments.AddLast((initial, false));
+            left.Clear();
+            right.Clear();
+            right.Add((initial, false));
             long first = initial[0], last = initial[^1];
             int count = initial.Length;
             do
@@ -55,13 +68,13 @@ public static class RingStitcher
                 if (last == nodes[0] || last == nodes[^1])
                 {
                     bool reverse = last != nodes[0];
-                    segments.AddLast((nodes, reverse));
+                    right.Add((nodes, reverse));
                     last = reverse ? nodes[0] : nodes[^1];
                 }
                 else
                 {
                     bool reverse = first != nodes[^1];
-                    segments.AddFirst((nodes, reverse));
+                    left.Add((nodes, reverse));
                     first = reverse ? nodes[^1] : nodes[0];
                 }
                 count = checked(count + nodes.Length - 1);
@@ -73,7 +86,7 @@ public static class RingStitcher
                 continue;
             }
 
-            if (segments.Count == 1)
+            if (left.Count == 0 && right.Count == 1)
             {
                 rings.Add(initial);
                 continue;
@@ -81,13 +94,14 @@ public static class RingStitcher
 
             var ring = new long[count];
             int offset = 0;
-            foreach ((long[] nodes, bool reversed) in segments)
+            for (int i = -left.Count; i < right.Count; i++)
             {
+                (long[] nodes, bool reversed) = i < 0 ? left[-i - 1] : right[i];
                 int skip = offset == 0 ? 0 : 1;
                 if (reversed)
                 {
-                    for (int i = nodes.Length - 1 - skip; i >= 0; i--)
-                        ring[offset++] = nodes[i];
+                    for (int j = nodes.Length - 1 - skip; j >= 0; j--)
+                        ring[offset++] = nodes[j];
                 }
                 else
                 {
@@ -100,22 +114,17 @@ public static class RingStitcher
 
         return new RingStitchResult(rings, dropped);
 
-        void IndexEndpoint(long endpoint, int index)
-        {
-            if (!endpoints.TryGetValue(endpoint, out Queue<int>? indices))
-                endpoints[endpoint] = indices = new Queue<int>();
-            indices.Enqueue(index);
-        }
-
         int FirstAvailable(long endpoint)
         {
-            Queue<int> indices = endpoints[endpoint];
-            while (indices.TryPeek(out int index))
-            {
-                if (!consumed[index]) return index;
-                indices.Dequeue();
-            }
-            return int.MaxValue;
+            int first = endpoints[endpoint];
+            int index = first;
+            while (index != int.MaxValue && consumed[index])
+                index = ways[index][0] == endpoint ? links[index].First : links[index].Last;
+
+            if (index != first)
+                endpoints[endpoint] = index;
+
+            return index;
         }
     }
 }

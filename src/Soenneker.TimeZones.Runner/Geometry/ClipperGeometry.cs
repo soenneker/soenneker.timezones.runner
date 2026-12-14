@@ -61,10 +61,10 @@ public static class ClipperGeometry
 
         foreach (IReadOnlyList<Coordinate> ring in rings)
         {
-            var path = new Path64(ring.Count);
+            var path = new Path64(ring.Count + 1);
 
-            foreach (Coordinate coordinate in ring)
-                path.Add(ToPoint(coordinate));
+            for (int i = 0; i < ring.Count; i++)
+                path.Add(ToPoint(ring[i]));
 
             if (path.Count > 0 && (path[0].X != path[^1].X || path[0].Y != path[^1].Y))
                 path.Add(path[0]);
@@ -86,8 +86,11 @@ public static class ClipperGeometry
         var outers = new List<Path64>();
         var holes = new List<Path64>();
 
-        foreach (Path64 path in paths.Where(x => x.Count >= minRingPoints))
+        foreach (Path64 path in paths)
         {
+            if (path.Count < minRingPoints)
+                continue;
+
             if (Clipper.IsPositive(path))
                 outers.Add(path);
             else
@@ -102,13 +105,20 @@ public static class ClipperGeometry
 
         var polygons = outers
             .OrderByDescending(static x => Math.Abs(Clipper.Area(x)))
-            .Select(static outer => new List<List<Coordinate>> { ToRing(outer) })
+            .Select(static outer => new List<List<Coordinate>>(1) { ToRing(outer) })
             .ToList();
+
+        if (holes.Count == 0)
+            return polygons;
+
+        var bounds = new BoundingBox[polygons.Count];
+        for (int i = 0; i < polygons.Count; i++)
+            bounds[i] = BoundingBox.FromRings(polygons[i]);
 
         foreach (Path64 hole in holes.OrderByDescending(static x => Math.Abs(Clipper.Area(x))))
         {
             Coordinate point = ToCoordinate(hole[0]);
-            int outerIndex = FindContainingOuter(polygons, point);
+            int outerIndex = FindContainingOuter(polygons, bounds, point);
 
             if (outerIndex >= 0)
                 polygons[outerIndex].Add(ToRing(hole));
@@ -117,10 +127,14 @@ public static class ClipperGeometry
         return polygons;
     }
 
-    private static int FindContainingOuter(List<List<List<Coordinate>>> polygons, Coordinate point)
+    private static int FindContainingOuter(List<List<List<Coordinate>>> polygons, BoundingBox[] bounds, Coordinate point)
     {
         for (var i = 0; i < polygons.Count; i++)
         {
+            BoundingBox box = bounds[i];
+            if (point.Latitude < box.MinLat || point.Latitude > box.MaxLat || point.Longitude < box.MinLon || point.Longitude > box.MaxLon)
+                continue;
+
             if (ContainsPoint(polygons[i][0], point))
                 return i;
         }
@@ -128,7 +142,7 @@ public static class ClipperGeometry
         return -1;
     }
 
-    private static bool ContainsPoint(IReadOnlyList<Coordinate> ring, Coordinate point)
+    private static bool ContainsPoint(List<Coordinate> ring, Coordinate point)
     {
         var inside = false;
 

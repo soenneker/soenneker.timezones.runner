@@ -31,7 +31,12 @@ public static class TimeZoneGeoJsonWriter
             writer.WriteStartArray();
 
             foreach (TimeZoneFeature feature in features)
+            {
+                ct.ThrowIfCancellationRequested();
                 WriteFeature(writer, feature);
+                if (writer.BytesPending >= 64 * 1024)
+                    await writer.FlushAsync(ct);
+            }
 
             writer.WriteEndArray();
             writer.WriteEndObject();
@@ -97,7 +102,27 @@ public static class TimeZoneGeoJsonWriter
     {
         value = Math.Round(value, 7, MidpointRounding.AwayFromZero);
         Span<byte> buffer = stackalloc byte[64];
-        if (value.TryFormat(buffer, out int written, "0.#######", CultureInfo.InvariantCulture))
+        if (Math.Abs(value) <= 180)
+        {
+            // Seven fractional digits fit in a scaled UInt32 over the full coordinate range.
+            uint scaled = (uint)Math.Round(Math.Abs(value) * 10_000_000);
+            int start = double.IsNegative(value) ? 1 : 0;
+            buffer[0] = (byte)'-';
+            (scaled / 10_000_000).TryFormat(buffer[start..], out int digits, provider: CultureInfo.InvariantCulture);
+            int end = start + digits;
+            uint fraction = scaled % 10_000_000;
+            if (fraction != 0)
+            {
+                buffer[end++] = (byte)'.';
+                fraction.TryFormat(buffer[end..], out int fractionalDigits, "D7", CultureInfo.InvariantCulture);
+                end += fractionalDigits;
+                while (buffer[end - 1] == (byte)'0')
+                    end--;
+            }
+
+            writer.WriteRawValue(buffer[..end], skipInputValidation: true);
+        }
+        else if (value.TryFormat(buffer, out int written, "0.#######", CultureInfo.InvariantCulture))
             writer.WriteRawValue(buffer[..written], skipInputValidation: true);
         else
             writer.WriteRawValue(value.ToString("0.#######", CultureInfo.InvariantCulture), skipInputValidation: true);

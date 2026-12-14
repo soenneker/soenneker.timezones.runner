@@ -43,7 +43,7 @@ public sealed class OsmTimeZoneExtractor
 
         _logger.LogInformation("Starting OSM pass 1/3 for {ExtractName}: scanning relations in {PbfPath}", extract.Name, pbfPath);
 
-        foreach (OsmGeo geo in Read(pbfPath, extract.Name, "1/3 relation scan"))
+        foreach (OsmGeo geo in Read(pbfPath, extract.Name, "1/3 relation scan", OsmGeoType.Relation))
         {
             totalRead++;
 
@@ -53,11 +53,6 @@ public sealed class OsmTimeZoneExtractor
             stats.RelationsScanned++;
 
             if (!OsmTagUtil.IsTimezoneRelation(relation.Tags, options.IncludeAdminBoundaries))
-                continue;
-
-            string? tzid = OsmTagUtil.GetTimeZoneId(relation.Tags);
-
-            if (tzid is null)
                 continue;
 
             OsmRelationData? relationData = ToRelationData(relation);
@@ -77,12 +72,12 @@ public sealed class OsmTimeZoneExtractor
             "Completed OSM pass 1/3 for {ExtractName}: read {TotalRead:n0} objects, scanned {RelationsScanned:n0} relations, found {TimezoneRelationsFound:n0} timezone relations, required ways {RequiredWayCount:n0}",
             extract.Name, totalRead, stats.RelationsScanned, stats.TimezoneRelationsFound, requiredWayIds.Count);
 
-        var ways = new Dictionary<long, OsmWayData>();
+        var ways = new Dictionary<long, OsmWayData>(requiredWayIds.Count);
         totalRead = 0;
 
         _logger.LogInformation("Starting OSM pass 2/3 for {ExtractName}: loading {RequiredWayCount:n0} required ways", extract.Name, requiredWayIds.Count);
 
-        foreach (OsmGeo geo in Read(pbfPath, extract.Name, "2/3 way load"))
+        foreach (OsmGeo geo in Read(pbfPath, extract.Name, "2/3 way load", OsmGeoType.Way))
         {
             totalRead++;
 
@@ -96,13 +91,19 @@ public sealed class OsmTimeZoneExtractor
         _logger.LogInformation("Completed OSM pass 2/3 for {ExtractName}: read {TotalRead:n0} objects, loaded {WaysLoaded:n0}/{RequiredWayCount:n0} required ways",
             extract.Name, totalRead, stats.WaysLoaded, requiredWayIds.Count);
 
-        var requiredNodeIds = ways.Values.SelectMany(static x => x.NodeIds).ToHashSet();
-        var nodes = new Dictionary<long, Coordinate>();
+        var requiredNodeIds = new HashSet<long>();
+        foreach (OsmWayData way in ways.Values)
+        {
+            foreach (long nodeId in way.NodeIds)
+                requiredNodeIds.Add(nodeId);
+        }
+
+        var nodes = new Dictionary<long, Coordinate>(requiredNodeIds.Count);
         totalRead = 0;
 
         _logger.LogInformation("Starting OSM pass 3/3 for {ExtractName}: loading {RequiredNodeCount:n0} required nodes", extract.Name, requiredNodeIds.Count);
 
-        foreach (OsmGeo geo in Read(pbfPath, extract.Name, "3/3 node load"))
+        foreach (OsmGeo geo in Read(pbfPath, extract.Name, "3/3 node load", OsmGeoType.Node))
         {
             totalRead++;
 
@@ -227,17 +228,14 @@ public sealed class OsmTimeZoneExtractor
         if (tzid is null)
             return null;
 
-        var members = new List<OsmRelationMemberData>();
+        var members = new List<OsmRelationMemberData>(relation.Members?.Length ?? 0);
 
         foreach (RelationMember member in relation.Members ?? [])
         {
             if (member.Type != OsmGeoType.Way)
                 continue;
 
-            string role = string.IsNullOrWhiteSpace(member.Role) ? "outer" : member.Role.Trim().ToLowerInvariant();
-
-            if (role is not "inner")
-                role = "outer";
+            string role = member.Role.AsSpan().Trim().Equals("inner", StringComparison.OrdinalIgnoreCase) ? "inner" : "outer";
 
             members.Add(new OsmRelationMemberData(member.Id, role));
         }
@@ -251,8 +249,8 @@ public sealed class OsmTimeZoneExtractor
         List<long[]> outerWays = GetWayNodeIds(relation, ways, "outer");
         List<long[]> innerWays = GetWayNodeIds(relation, ways, "inner");
 
-        RingStitchResult outerResult = RingStitcher.Stitch(outerWays, minRingPoints);
-        RingStitchResult innerResult = RingStitcher.Stitch(innerWays, minRingPoints);
+        RingStitchResult outerResult = RingStitcher.StitchSnapshot(outerWays, minRingPoints);
+        RingStitchResult innerResult = RingStitcher.StitchSnapshot(innerWays, minRingPoints);
 
         stats.IncompleteRingsDropped += outerResult.IncompleteChainsDropped + innerResult.IncompleteChainsDropped;
 
@@ -271,7 +269,8 @@ public sealed class OsmTimeZoneExtractor
             if (member.Role != role || !ways.TryGetValue(member.WayId, out OsmWayData? way))
                 continue;
 
-            result.Add(way.NodeIds);
+            if (way.NodeIds.Length >= 2)
+                result.Add(way.NodeIds);
         }
 
         return result;
@@ -279,11 +278,11 @@ public sealed class OsmTimeZoneExtractor
 
     private static List<IReadOnlyList<Coordinate>> ConvertRings(List<long[]> rings, Dictionary<long, Coordinate> nodes, int minRingPoints, ExtractStats stats)
     {
-        var result = new List<IReadOnlyList<Coordinate>>();
+        var result = new List<IReadOnlyList<Coordinate>>(rings.Count);
 
         foreach (long[] ring in rings)
         {
-            var coordinates = new List<Coordinate>(ring.Length);
+            var coordinates = new List<Coordinate>(ring.Length + 1);
             var complete = true;
 
             foreach (long nodeId in ring)
@@ -312,7 +311,7 @@ public sealed class OsmTimeZoneExtractor
         return result;
     }
 
-    private IEnumerable<OsmGeo> Read(string pbfPath, string extractName, string passName)
+    private IEnumerable<OsmGeo> Read(string pbfPath, string extractName, string passName, OsmGeoType? filter = null)
     {
         _logger.LogInformation("Opening OSM PBF stream for {ExtractName}, pass {PassName}: {PbfPath}", extractName, passName, pbfPath);
         using FileStream stream = _fileUtil.OpenRead(pbfPath);
@@ -327,8 +326,12 @@ public sealed class OsmTimeZoneExtractor
         long lastYielded = 0;
         DateTimeOffset lastProgress = DateTimeOffset.UtcNow;
 
-        foreach (OsmGeo geo in source)
+        bool ignoreNodes = filter.HasValue && filter != OsmGeoType.Node;
+        bool ignoreWays = filter.HasValue && filter != OsmGeoType.Way;
+        bool ignoreRelations = filter.HasValue && filter != OsmGeoType.Relation;
+        while (source.MoveNext(ignoreNodes, ignoreWays, ignoreRelations))
         {
+            OsmGeo geo = source.Current();
             yielded++;
 
             if (yielded == 1)
@@ -338,7 +341,7 @@ public sealed class OsmTimeZoneExtractor
                 lastProgress = DateTimeOffset.UtcNow;
                 lastYielded = yielded;
             }
-            else
+            else if ((yielded & 1023) == 0)
             {
                 DateTimeOffset now = DateTimeOffset.UtcNow;
 
