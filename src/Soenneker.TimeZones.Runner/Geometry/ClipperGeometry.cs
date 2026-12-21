@@ -83,6 +83,18 @@ public static class ClipperGeometry
     /// <returns>The resulting collection.</returns>
     public static List<List<List<Coordinate>>> ToMultiPolygon(Paths64 paths, int minRingPoints)
     {
+        if (paths.Count == 0)
+            return [];
+
+        if (paths.Count == 1)
+        {
+            Path64 path = paths[0];
+            if (path.Count < minRingPoints)
+                return [];
+
+            return [[ToRing(Clipper.IsPositive(path) ? path : Clipper.ReversePath(path))]];
+        }
+
         var outers = new List<Path64>();
         var holes = new List<Path64>();
 

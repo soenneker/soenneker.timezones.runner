@@ -385,7 +385,7 @@ public sealed class TimeZonesRunner
 
     internal static List<TimeZoneFeature> BuildFeatures(Dictionary<string, Paths64> globalPaths, int minRingPoints)
     {
-        var features = new List<TimeZoneFeature>();
+        var features = new List<TimeZoneFeature>(globalPaths.Count);
 
         foreach ((string tzid, Paths64 paths) in globalPaths.OrderBy(static x => x.Key, StringComparer.Ordinal))
         {

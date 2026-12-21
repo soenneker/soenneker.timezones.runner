@@ -28,6 +28,14 @@ public static class RingStitcher
         if (ways.Count == 0)
             return new RingStitchResult([], 0);
 
+        if (ways.Count == 1)
+        {
+            long[] nodes = ways[0];
+            return nodes.Length > 2 && nodes.Length >= minRingPoints && nodes[0] == nodes[^1]
+                ? new RingStitchResult(ways, 0)
+                : new RingStitchResult([], 1);
+        }
+
         // Link the two endpoints of each way into per-node chains in input order.
         var endpoints = new Dictionary<long, int>(ways.Count);
         var links = new (int First, int Last)[ways.Count];
