@@ -34,6 +34,25 @@ public sealed class TimeZonesRunnerIntegrationTests : HostedUnitTest
     }
 
     [Test]
+    public async ValueTask Writer_preserves_coordinate_precision_and_signs(CancellationToken cancellationToken)
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            var feature = new TimeZoneFeature("Test", [[[new(-179.9999999, -89.9999999), new(1.25000004, 0.00000006),
+                new(-0.00000006, -0.0), new(-179.9999999, -89.9999999)]]], new BoundingBox(-90, 90, -180, 180));
+            await TimeZoneGeoJsonWriter.Write(path, [feature], _fileUtil, cancellationToken);
+            using var json = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(path, cancellationToken));
+            var ring = json.RootElement.GetProperty("features")[0].GetProperty("geometry").GetProperty("coordinates")[0][0];
+            await Assert.That(ring.GetRawText()).IsEqualTo("[[-179.9999999,-89.9999999],[1.25,0.0000001],[-0.0000001,-0],[-179.9999999,-89.9999999]]");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
     public async ValueTask Antarctica_pbf_runs_through_pyosmium_pipeline(CancellationToken cancellationToken)
     {
         if (!string.Equals(Environment.GetEnvironmentVariable(_runIntegrationEnvironmentVariable), "true", StringComparison.OrdinalIgnoreCase))

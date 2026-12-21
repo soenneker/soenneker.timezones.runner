@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Soenneker.TimeZones.Runner.Models;
 using Soenneker.Utils.File.Abstract;
@@ -73,6 +74,7 @@ public static class TimeZoneGeoJsonWriter
     {
         writer.WriteStartArray();
 
+        Span<byte> point = stackalloc byte[32];
         foreach (List<List<Coordinate>> polygon in multiPolygon)
         {
             writer.WriteStartArray();
@@ -83,10 +85,7 @@ public static class TimeZoneGeoJsonWriter
 
                 foreach (Coordinate coordinate in ring)
                 {
-                    writer.WriteStartArray();
-                    WriteCoordinate(writer, coordinate.Longitude);
-                    WriteCoordinate(writer, coordinate.Latitude);
-                    writer.WriteEndArray();
+                    WritePoint(writer, coordinate, point);
                 }
 
                 writer.WriteEndArray();
@@ -98,28 +97,57 @@ public static class TimeZoneGeoJsonWriter
         writer.WriteEndArray();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void WritePoint(Utf8JsonWriter writer, Coordinate coordinate, Span<byte> point)
+    {
+        double longitude = Math.Round(coordinate.Longitude, 7, MidpointRounding.AwayFromZero);
+        double latitude = Math.Round(coordinate.Latitude, 7, MidpointRounding.AwayFromZero);
+        if (Math.Abs(longitude) <= 180 && Math.Abs(latitude) <= 180)
+        {
+            // One complete JSON value, including two signs, three integer digits and seven decimals per axis.
+            point[0] = (byte)'[';
+            int end = 1 + FormatCoordinate(point[1..], longitude);
+            point[end++] = (byte)',';
+            end += FormatCoordinate(point[end..], latitude);
+            point[end++] = (byte)']';
+            writer.WriteRawValue(point[..end], skipInputValidation: true);
+            return;
+        }
+
+        writer.WriteStartArray();
+        WriteCoordinate(writer, longitude);
+        WriteCoordinate(writer, latitude);
+        writer.WriteEndArray();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static int FormatCoordinate(Span<byte> buffer, double value)
+    {
+        // Seven fractional digits fit in a scaled UInt32 over the full coordinate range.
+        uint scaled = (uint)Math.Round(Math.Abs(value) * 10_000_000);
+        int start = double.IsNegative(value) ? 1 : 0;
+        buffer[0] = (byte)'-';
+        (scaled / 10_000_000).TryFormat(buffer[start..], out int digits, provider: CultureInfo.InvariantCulture);
+        int end = start + digits;
+        uint fraction = scaled % 10_000_000;
+        if (fraction != 0)
+        {
+            buffer[end++] = (byte)'.';
+            fraction.TryFormat(buffer[end..], out int fractionalDigits, "D7", CultureInfo.InvariantCulture);
+            end += fractionalDigits;
+            while (buffer[end - 1] == (byte)'0')
+                end--;
+        }
+
+        return end;
+    }
+
     private static void WriteCoordinate(Utf8JsonWriter writer, double value)
     {
-        value = Math.Round(value, 7, MidpointRounding.AwayFromZero);
         Span<byte> buffer = stackalloc byte[64];
         if (Math.Abs(value) <= 180)
         {
-            // Seven fractional digits fit in a scaled UInt32 over the full coordinate range.
-            uint scaled = (uint)Math.Round(Math.Abs(value) * 10_000_000);
-            int start = double.IsNegative(value) ? 1 : 0;
-            buffer[0] = (byte)'-';
-            (scaled / 10_000_000).TryFormat(buffer[start..], out int digits, provider: CultureInfo.InvariantCulture);
-            int end = start + digits;
-            uint fraction = scaled % 10_000_000;
-            if (fraction != 0)
-            {
-                buffer[end++] = (byte)'.';
-                fraction.TryFormat(buffer[end..], out int fractionalDigits, "D7", CultureInfo.InvariantCulture);
-                end += fractionalDigits;
-                while (buffer[end - 1] == (byte)'0')
-                    end--;
-            }
-
+            int end = FormatCoordinate(buffer, value);
             writer.WriteRawValue(buffer[..end], skipInputValidation: true);
         }
         else if (value.TryFormat(buffer, out int written, "0.#######", CultureInfo.InvariantCulture))
